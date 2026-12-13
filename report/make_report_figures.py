@@ -29,7 +29,7 @@ tf=[t["per_class"][k]["f1"] for k in t["labels"]]; sb=[s["per_class"][k]["f1"] f
 fig,ax=plt.subplots(figsize=(3.4,2.2)); x=np.arange(4); w=.27
 ax.bar(x-w,tf,w,label="TF-IDF + LR (ours)",color="#1f6f8b")
 ax.bar(x,sb,w,label="SBERT + LR (ours)",color="#e0a458")
-ax.bar(x+w,paper,w,label="BERT-large, gold ev. [2]",color="#9a9a9a",hatch="//",edgecolor="white")
+ax.bar(x+w,paper,w,label="BERT-large, gold ev. [1]",color="#9a9a9a",hatch="//",edgecolor="white")
 ax.set_xticks(x,lab); ax.set_ylabel("F1"); ax.set_ylim(0,0.9); ax.legend(fontsize=7,frameon=False,loc="upper right")
 ax.spines[["top","right"]].set_visible(False)
 fig.tight_layout(); fig.savefig("report/fig/perclass.pdf",bbox_inches="tight")
