@@ -1,4 +1,8 @@
-data/
+# Processed data and embeddings are rebuilt by `make data` / `make sbert`.
+# The raw AVeriTeC files in data/raw/ are committed so the project runs offline.
+data/*
+!data/raw/
+!data/README.md
 results/models/
 __pycache__/
 .venv/

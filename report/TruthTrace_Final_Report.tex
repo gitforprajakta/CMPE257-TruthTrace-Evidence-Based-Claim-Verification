@@ -1,0 +1,215 @@
+\documentclass[12pt,twocolumn,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}            % Times New Roman text and math
+\usepackage[top=0.7in,bottom=0.8in,left=0.6in,right=0.6in,columnsep=0.22in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage[font=small,labelsep=period,skip=4pt]{caption}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+\usepackage{cite}
+
+% ---------- IEEE-style headings ----------
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\thesection-\Alph{subsection}}
+\titleformat{\section}{\centering\normalsize\scshape}{\Roman{section}.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\itshape}{\Alph{subsection}.}{0.5em}{}
+\titlespacing*{\section}{0pt}{8pt plus 2pt minus 2pt}{4pt plus 1pt}
+\titlespacing*{\subsection}{0pt}{5pt plus 2pt minus 1pt}{2pt}
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\parskip}{0pt}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovedisplayskip}{4pt}\setlength{\belowdisplayskip}{4pt}
+\setlength{\abovedisplayshortskip}{2pt}\setlength{\belowdisplayshortskip}{2pt}
+\renewcommand{\arraystretch}{1.08}
+\frenchspacing
+\newcommand{\repo}{\url{https://github.com/gitforprajakta/CMPE257-TruthTrace-Evidence-Based-Claim-Verification}}
+
+\begin{document}
+
+\twocolumn[{%
+\begin{center}
+{\LARGE TruthTrace: Evidence-Based Claim Verification with\\[4pt] Lexical and Semantic Representations on AVeriTeC\par}
+\vspace{12pt}
+{\large Krati Jain \qquad Prajakta Jivanrao Ketkar\par}
+\vspace{4pt}
+{\normalsize CMPE 257 Machine Learning, San Jos\'e State University\par}
+\vspace{3pt}
+{\small Code: \repo\par}
+\end{center}
+\vspace{6pt}
+}]
+
+\noindent\textbf{\textit{Abstract}---Checking a claim means reading the evidence and deciding what it says about the claim. We built TruthTrace to predict one of four verdicts (Supported, Refuted, Not Enough Evidence, Conflicting Evidence/Cherrypicking) for real fact-checked claims in the AVeriTeC dataset, using the question--answer evidence written by its annotators. Our question was simple: does a semantic model, Sentence-BERT (SBERT) embeddings fed to logistic regression, do better than a TF-IDF model with the same classifier if we keep the data, splits, tuning and metrics identical? It does not. On the official dev split (487 claims) TF-IDF gets a macro-F1 of 0.469 and SBERT gets 0.360, against 0.193 for a majority baseline. The gap is significant (paired bootstrap $\Delta=-0.110$, 95\% CI $[-0.180,-0.039]$; McNemar $p=1.4\times10^{-7}$), and TF-IDF lands only 0.02 below the BERT-large result the dataset authors report with gold evidence. Looking at the learned weights, much of TF-IDF's advantage comes from verdict words and a stock annotation phrase in the evidence. SBERT, used frozen and averaged over evidence pairs, loses the sense of whether the evidence agrees or disagrees with the claim.}
+
+\vspace{4pt}
+\noindent\textbf{\textit{Index Terms}---claim verification, fact-checking, TF-IDF, Sentence-BERT, logistic regression, AVeriTeC.}
+
+\section{Introduction}
+Health rumors, election claims and policy statements circulate much faster than anyone can check them. A human fact-checker has to find evidence, read it and then make a call, and that takes time for every single claim. Automated claim verification tries to help with the last part: given a claim and some evidence, decide whether the evidence backs the claim, contradicts it, says too little, or points both ways.
+
+TruthTrace handles only that last step. It does not search the web and it should not be read as deciding what is true. It takes a claim plus the question--answer (QA) evidence that AVeriTeC~\cite{averitec} annotators wrote for it, and returns a verdict with class probabilities, so a person can use it as a second opinion.
+
+\textbf{Research question.} With the classifier, data, splits, tuning grid and metrics all held fixed, does a semantic text representation (SBERT~\cite{sbert}) beat a lexical one (TF-IDF)?
+
+\textbf{What we did.} We built a reproducible pipeline that goes from the raw AVeriTeC JSON to predictions, with deterministic cleaning, removal of train/dev overlap and 18 unit tests. We trained TF-IDF+LR and SBERT+LR under the same protocol (same logistic regression, class weights, $C$ grid and 5-fold cross-validation) and added a claim-only and evidence-only ablation. We tested the difference with a paired bootstrap and McNemar's test and compared our per-class scores with the published gold-evidence baseline~\cite{averitec}. Finally, we looked at errors and learned features to explain the result, and we built a Streamlit demo and a static results site.
+
+\section{Background and Related Work}
+\textbf{Datasets.} FEVER~\cite{fever} made verification a three-way task (Supported, Refuted, NotEnoughInfo), but its claims were written by editing Wikipedia sentences. LIAR~\cite{liar} used real political statements, though without any evidence attached. AVeriTeC~\cite{averitec} has both: 4,568 real claims from 50 fact-checking organizations, each with QA pairs backed by web sources, a written justification and a verdict. It also adds a fourth label, Conflicting Evidence/Cherrypicking, for claims that are partly true or misleading. Annotators agree on the verdict with $\kappa=0.619$~\cite{averitec}, which tells us that a fair number of claims are hard even for people.
+
+\textbf{Published baseline.} The AVeriTeC authors fine-tune BERT-large (340M parameters) to tag each QA pair as supporting, refuting or irrelevant, then turn the tags into a verdict with a fixed rule. If there are both supporting and refuting pairs the claim is Conflicting, only supporting pairs give Supported, only refuting pairs give Refuted, and anything else is Not Enough Evidence. Conflicting training claims are left out. With gold evidence they report 0.49 accuracy and 0.49 macro-F1~\cite{averitec}.
+
+\textbf{Text representations.} TF-IDF~\cite{salton} scores a word higher when it is frequent in one document but rare overall, and with a linear model it is still a hard baseline to beat for text classification. SBERT~\cite{sbert} trains BERT in a siamese setup so that the cosine between two sentence embeddings reflects how similar their meanings are. We used the small all-MiniLM-L6-v2 checkpoint~\cite{minilm}. To compare two texts with a classifier, a common choice is the InferSent feature $[u,v,|u-v|,u\odot v]$~\cite{infersent}.
+
+\textbf{Shortcuts in annotated data.} Earlier work found that crowd-written NLI and FEVER data contain surface cues that give away the label~\cite{gururangan,schuster}, and models built on word features pick these up easily. We check AVeriTeC for one such cue in Section~\ref{sec:eda}.
+
+\section{Dataset and Preprocessing}\label{sec:eda}
+\textbf{Source and splits.} We load the official AVeriTeC release from Hugging Face. The test labels have not been released, so we train on the official train split and use the official dev split as our test set. It is not touched during model selection.
+
+\textbf{Building the evidence.} For every annotated question we take up to three answers and write each as ``Q: $q$ A: $a$''. Boolean answers also get the annotator's explanation appended. The pairs are joined with \texttt{[SEP]} into one \texttt{evidence\_text} string, and we also keep them as a list for SBERT. We never read the \emph{justification} field, since it basically states the verdict and would leak the label.
+
+\textbf{Cleaning.} We apply NFKC normalization and collapse whitespace. Label spellings are mapped to the four standard names, and an unexpected label stops the script with an error rather than being dropped quietly. We removed one train record with an empty claim, 71 duplicate train claims and 9 duplicate dev claims, plus 4 dev claims whose text also appears in train. Claims with no evidence would get a \texttt{[NO\_EVIDENCE]} token and a \texttt{has\_evidence} flag; after cleaning every claim had at least one QA pair, but the path is still covered by tests. Final counts are in Table~\ref{tab:data}.
+
+\begin{table}[t]
+\centering\small
+\caption{Processed data (claims). Percentages in parentheses.}\label{tab:data}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrr}
+\toprule
+Verdict & Train & Dev (our test) \\
+\midrule
+Supported & 809 (27.0) & 111 (22.8) \\
+Refuted & 1727 (57.6) & 305 (62.6) \\
+Not Enough Evidence & 268 (8.9) & 33 (6.8) \\
+Conflicting/Cherrypicking & 192 (6.4) & 38 (7.8) \\
+\midrule
+Total (raw $\rightarrow$ final) & 3068$\rightarrow$2996 & 500$\rightarrow$487 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{What the data looks like.} First, the labels are skewed. Refuted makes up 58--63\% of claims and the two smallest classes together are under 15\%, so always guessing Refuted already gives 62.6\% accuracy. That is why we treat macro-F1, not accuracy, as the main metric. Second, claims are short (16--20 words on average) while evidence is long (110--210 words). Conflicting claims have the longest evidence, which makes sense because they need several answers that disagree. Third, and most important for later, about 62\% of Not Enough Evidence training claims (48\% in dev) contain ``no answer'' or ``no answer could be found'' in the evidence. For every other class the share is under 9\%. A word-based model can predict this class from the phrase alone, without ever comparing the claim and the evidence.
+
+\section{Methodology}
+\subsection{Problem Setup}
+Each example has a claim $c$, a list of QA strings $E=\{e_1,\dots,e_m\}$, an evidence flag $h\in\{0,1\}$ and a label $y\in\{1,\dots,K\}$, $K=4$. Each model turns $(c,E,h)$ into a feature vector $\mathbf{x}$, and both use the same classifier on top.
+
+\subsection{Model 1: TF-IDF + Logistic Regression}
+We fit one vectorizer on claims and a separate one on evidence, so a word like ``no'' can get a different weight depending on where it shows up. For term $t$ in document $d$,
+\begin{equation}
+w_{t,d}=\bigl(1+\ln \mathrm{tf}_{t,d}\bigr)\cdot\Bigl(\ln\tfrac{1+N}{1+\mathrm{df}_t}+1\Bigr),
+\end{equation}
+where the log on term frequency (sublinear TF) keeps repeated words from dominating, $N$ is the number of training documents and $\mathrm{df}_t$ is how many of them contain $t$. Vectors are L2-normalized. Text is lower-cased and accent-stripped, terms must appear in at least 2 documents, and each field keeps at most 50{,}000 features. We tune the n-gram range over $\{(1,1),(1,2)\}$. The final input is the sparse vector $\mathbf{x}=[\phi_c(c);\phi_e(E);h]$.
+
+\subsection{Model 2: Sentence-BERT + Logistic Regression}
+We use all-MiniLM-L6-v2 as a frozen encoder: 6 Transformer layers, mean pooling over tokens and a 384-dimensional output~\cite{sbert,minilm}. We chose not to fine-tune it so that the comparison is about the representation and not about model size. The claim embedding is $\mathbf{u}=f(c)$. Each QA string is encoded on its own, since MiniLM cuts off long inputs, and the evidence embedding is their average, $\mathbf{v}=\frac1m\sum_j f(e_j)$. All embeddings are L2-normalized. As in~\cite{infersent}, the classifier input is
+\begin{equation}
+\mathbf{x}=[\mathbf{u};\ \mathbf{v};\ |\mathbf{u}-\mathbf{v}|;\ \mathbf{u}\odot\mathbf{v};\ h]\in\mathbb{R}^{1537}.
+\end{equation}
+The difference and product terms give a linear model a direct way to see how close the claim and evidence are. Features are standardized (zero mean, unit variance) inside the cross-validation pipeline. Embeddings are cached on disk, and the demo calls the same \texttt{build\_features} function as training.
+
+\subsection{Classifier, Loss and Optimization}
+Both models use multinomial logistic regression, $p(y{=}k\mid\mathbf{x})=\mathrm{softmax}(\mathbf{W}\mathbf{x}+\mathbf{b})_k$, trained on class-weighted cross-entropy with an L2 penalty:
+\begin{equation}
+\min_{\mathbf{W},\mathbf{b}}\ \tfrac12\lVert\mathbf{W}\rVert_F^2-C\sum_{i=1}^{N}\omega_{y_i}\log p(y_i\mid\mathbf{x}_i),
+\end{equation}
+with $\omega_k=N/(K n_k)$. On our training set this gives weights of about 2.8 for NEE and 3.9 for Conflicting, compared with 0.43 for Refuted. The problem is convex, and we solve it with L-BFGS (at most 3,000 iterations) in scikit-learn~\cite{sklearn}. The model assumes the classes can be split by linear boundaries in feature space and that examples are independent.
+
+\textbf{Tuning, the same for both models.} We search $C\in\{0.01,0.1,1,10,100\}$ with stratified 5-fold cross-validation on the training set and pick the value with the best macro-F1; ties go to the simpler setting. The winner is refit on all 2,996 training claims and run on the test split once. The random seed is 42 throughout. TF-IDF picked bigrams and $C=1$ in all three input modes, while SBERT picked $C=0.01$ in all of them.
+
+\textbf{Ablation.} We also train each model on the \emph{claim only} and on the \emph{evidence only} (plus $h$) to see where the signal comes from.
+
+\subsection{Evaluation and Significance Tests}
+We report accuracy, macro precision, macro recall, weighted F1 and, as our main number, macro-F1 $=\frac1K\sum_k \frac{2P_kR_k}{P_k+R_k}$, which counts every class equally and so punishes a model that ignores the small ones. Confidence intervals come from 1,000 bootstrap resamples of the test set~\cite{efron}. To compare the two models we use two paired tests: a bootstrap of the macro-F1 difference, and McNemar's test with continuity correction on whether each claim was classified correctly, $\chi^2=(|b-c|-1)^2/(b+c)$, where $b$ and $c$ are the claims only one model gets right~\cite{dietterich}. We only call a difference significant if both tests agree at $\alpha=0.05$.
+
+\section{Results}
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3.2pt}
+\caption{Test results (official dev split, $n$=487, full input). Macro-F1 95\% CI from 1,000 bootstrap resamples.}\label{tab:main}
+\begin{tabular}{lccccc}
+\toprule
+Model & Acc. & M-P & M-R & M-F1 [95\% CI] & W-F1\\
+\midrule
+Majority & .626 & .157 & .250 & .193 [.184,.200] & .482\\
+TF-IDF+LR & \textbf{.647} & \textbf{.572} & \textbf{.436} & \textbf{.469} [.404,.533] & \textbf{.620}\\
+SBERT+LR & .495 & .353 & .386 & .360 [.311,.410] & .516\\
+\midrule
+\multicolumn{6}{l}{\emph{Reported in~\cite{averitec} (gold evidence, BERT-large + rule):}}\\
+BERT-large & .49 & -- & -- & .49 & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Main comparison.} Table~\ref{tab:main} has the main numbers. TF-IDF+LR wins on every metric, with a macro-F1 of 0.469, about 2.4 times the majority baseline. SBERT+LR gets 0.360. That is still well above the baseline on macro-F1, but its accuracy (0.495) is actually lower than always guessing Refuted, because the class weights push it to predict the small classes more often. The paired difference (SBERT minus TF-IDF) is $-0.110$ with a bootstrap CI of $[-0.180,-0.039]$, which does not include zero. In the McNemar table, both models are right on 182 claims, only TF-IDF on 133, only SBERT on 59 and neither on 113 ($\chi^2\approx27.8$, $p=1.38\times10^{-7}$). \textbf{So the answer to our research question is no: in this setup SBERT does significantly worse than TF-IDF.}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/perclass.pdf}
+\caption{Per-class F1 for our two models and for the BERT-large gold-evidence baseline in~\cite{averitec}.}\label{fig:perclass}
+\end{figure}
+
+\textbf{Per-class results and the paper.} Figure~\ref{fig:perclass} breaks F1 down by class. The two models tie on Supported (0.40). TF-IDF is ahead on Refuted (0.76 vs.\ 0.63), Not Enough Evidence (0.47 vs.\ 0.26) and Conflicting (0.24 vs.\ 0.15). The published BERT-large system scores .48, .74, .59 and .15 on those classes (macro .49)~\cite{averitec}, so our TF-IDF model ends up 0.02 lower overall. It does a bit better on Refuted and clearly better on Conflicting (0.24 vs.\ 0.15). We think this is because the paper's rule can only output Conflicting when the pair tags disagree, while our classifier learns the label directly. BERT-large is stronger on Supported and NEE, where judging each QA pair carefully matters most. SBERT is below the paper on every class except Conflicting, where they are level. We want to be clear that this compares two methods on the same data and gold-evidence setting; we did not re-run the paper's system, and the paper does not say which split its numbers are from.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/confusion.pdf}
+\caption{Row-normalized confusion matrices (counts in parentheses).}\label{fig:cm}
+\end{figure}
+
+\textbf{Where the errors go.} The confusion matrices in Figure~\ref{fig:cm} show that the two models fail in different ways. TF-IDF plays it safe. It sends 63\% of Supported and 71\% of Conflicting claims to Refuted and predicts NEE and Conflicting only 22 and 11 times, but when it does, it is usually right (precision 0.59 and 0.55). SBERT spreads its guesses around. It finds more Supported claims (recall 0.46 vs.\ 0.35), but it also calls 64 Refuted claims NEE or Conflicting, which lowers both its precision on those classes and its Refuted recall (0.84$\rightarrow$0.56). Neither model handles Conflicting well: each catches only 6 of the 38 cases.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig/ablation.pdf}
+\caption{Input ablation: macro-F1 by input mode.}\label{fig:abl}
+\end{figure}
+
+\textbf{Ablation.} Most of the signal is in the evidence (Figure~\ref{fig:abl}). TF-IDF reaches 0.446 from evidence alone, close to its full score of 0.469, and only 0.332 from the claim alone. Adding the claim on top of the evidence helps TF-IDF a little (+0.023) and SBERT hardly at all (+0.008). This was the most surprising result for us, because verification is supposed to be about how the claim and the evidence relate, and neither model seems to learn much of that. The claim-only models still beat the baseline, which points to topic priors more than verification; for example, the claim word ``coronavirus'' is one of the strongest Refuted features.
+
+\section{Analysis and Discussion}
+\textbf{Why TF-IDF wins.} The TF-IDF weights make the reason fairly obvious. For NEE, the top seven features are all pieces of ``no answer could be found'', with weights of 2.8--3.4, roughly twice the top weight of any other class. For Refuted, the strongest evidence features are ``no explanation'', ``no'', ``not'' and ``fake''; for Supported they are ``yes'' and ``yes explanation''. These come from the Boolean answers and their explanations, which means the annotators often wrote part of the verdict into the evidence, and a sparse word model can simply read it off. This matches the annotation-artifact problem found in FEVER and NLI data~\cite{schuster,gururangan}. It accounts for a lot of TF-IDF's lead on NEE, so some of the gap reflects how AVeriTeC evidence was written rather than better reasoning.
+
+\textbf{Why SBERT falls short.} We see four reasons. (1)~\emph{Polarity gets lost.} MiniLM is trained to place similar sentences close together, and ``Yes, X happened'' and ``No, X did not happen'' are very similar sentences. The one thing verification cares about is squeezed out. (2)~\emph{Averaging hides the conflict.} Once all QA embeddings are averaged, there is no way to tell which pair contradicts the claim, and Conflicting depends on exactly that. (3)~\emph{No fine-tuning.} The frozen embeddings know nothing about this task. The tuner chose $C=0.01$, the strongest regularization in the grid, and the score drops from 0.407 in cross-validation to 0.360 on test, both signs that the 1,537 dense features add more noise than signal with only about 3,000 training claims. (4)~\emph{Where it does help.} Among the 10 sampled disagreements that SBERT gets right, several have evidence that just restates the claim. For ``The New York Post endorsed Trump's bid for re-election'', the evidence repeats the endorsement, SBERT picks up the high similarity, and TF-IDF falls back to Refuted.
+
+\textbf{Error analysis.} We sampled 15 errors from each model and tagged them with simple rules. For TF-IDF, 6 of the 15 are Conflicting claims predicted as Refuted, such as ``More people who wear masks become sick with COVID-19\ldots'' and ``Trump has suspended all travel from China'', where part of the claim is actually true. SBERT's errors include more cases of thin evidence (3 vs.\ 1).
+
+\textbf{Limitations.} (i)~The test set is small. With only 33 NEE and 38 Conflicting claims, a few predictions can move those F1 scores noticeably, and the macro-F1 intervals are about 0.1 wide. (ii)~The evidence is gold, human-written QA, so these numbers are an upper bound for verdict prediction and say nothing about retrieving evidence from the open web. (iii)~SBERT's chosen $C$ sits at the edge of the grid, so a wider grid might help it a little; we kept the grid fixed to keep the comparison fair. (iv)~We did not use metadata such as speaker or date, and we did not fine-tune any Transformer. (v)~With annotator agreement at $\kappa=0.619$, no model should be expected to come close to perfect scores.
+
+\textbf{Ethics.} AVeriTeC is licensed CC BY-NC 4.0, and we used it only for coursework and research. TruthTrace shows probabilities next to a disclaimer and is not meant to be an automatic judge of truth.
+
+\section{Presentation Feedback and Response}
+The instructor did not give specific feedback or ask for changes during our in-class presentation, so we did not need to revise anything in response. This report covers the project as presented, with more detail on the method, the significance tests and the comparison with the published AVeriTeC baseline.
+
+\section{Reproducibility and Code}
+Everything is public at \repo: code, notebooks, figures, metrics, predictions and the demo. To set up, run \texttt{pip install -r requirements.txt} (Python $\ge$3.10). \texttt{make all} then runs the full pipeline in order: download and preprocessing, EDA, the majority baseline, TF-IDF, SBERT, the comparison and statistics, figures, error analysis, the static site in \texttt{docs/}, and the 18 \texttt{pytest} tests. Each script is seeded (42) and skips work that already exists unless given \texttt{-{}-force}, and embeddings are cached. The Streamlit demo (\texttt{make demo}) takes a claim and evidence typed by the user and shows both models' probabilities next to each other. All commands are listed in the README.
+
+\section{Conclusion and Future Work}
+With everything else held equal, TF-IDF + logistic regression (macro-F1 0.469) did significantly better than frozen Sentence-BERT + logistic regression (0.360) at four-way verdict prediction on AVeriTeC with gold evidence, and came within 0.02 of a fine-tuned BERT-large baseline. The ablation and feature analysis put that win in context. Both models lean mostly on the wording of the evidence, and TF-IDF's lead comes largely from explicit verdict words and an annotation phrase, not from comparing the claim with the evidence. Our main takeaway is that semantic similarity is not the same as agreement, and averaging pair embeddings throws away the conflict signal that verification depends on. For future work we would (1)~fine-tune a cross-encoder NLI model on claim--QA pairs and combine per-pair labels as in~\cite{averitec}; (2)~mask the shortcut phrases and Boolean markers to measure how much each model really reasons; (3)~try a wider regularization grid and attention-based pooling over evidence; and (4)~add retrieval so the system works from the open web instead of gold evidence.
+
+\section*{Team Contributions}
+\textbf{Krati Jain (Stage 1):} repository setup, data download, preprocessing, EDA, majority baseline, TF-IDF + LR, tests, notebooks 01--02, Makefile, README and site generator. \textbf{Prajakta Jivanrao Ketkar (Stage 2):} SBERT + LR, comparison and significance tests, comparison figures, error analysis, Streamlit demo, tests, notebooks 03--04 and the final site.
+
+\small
+\begin{thebibliography}{99}\setlength{\itemsep}{0pt}
+\bibitem{averitec} M. Schlichtkrull, Z. Guo, and A. Vlachos, ``AVeriTeC: A dataset for real-world claim verification with evidence from the web,'' in \emph{Proc. NeurIPS Datasets and Benchmarks Track}, 2023. arXiv:2305.13117.
+\bibitem{fever} J. Thorne, A. Vlachos, C. Christodoulopoulos, and A. Mittal, ``FEVER: A large-scale dataset for fact extraction and VERification,'' in \emph{Proc. NAACL-HLT}, 2018, pp. 809--819.
+\bibitem{sbert} N. Reimers and I. Gurevych, ``Sentence-BERT: Sentence embeddings using Siamese BERT-networks,'' in \emph{Proc. EMNLP-IJCNLP}, 2019, pp. 3982--3992.
+\bibitem{minilm} W. Wang, F. Wei, L. Dong, H. Bao, N. Yang, and M. Zhou, ``MiniLM: Deep self-attention distillation for task-agnostic compression of pre-trained Transformers,'' in \emph{Proc. NeurIPS}, 2020.
+\bibitem{liar} W. Y. Wang, ```Liar, liar pants on fire': A new benchmark dataset for fake news detection,'' in \emph{Proc. ACL}, 2017, pp. 422--426.
+\bibitem{infersent} A. Conneau, D. Kiela, H. Schwenk, L. Barrault, and A. Bordes, ``Supervised learning of universal sentence representations from natural language inference data,'' in \emph{Proc. EMNLP}, 2017, pp. 670--680.
+\bibitem{salton} G. Salton and C. Buckley, ``Term-weighting approaches in automatic text retrieval,'' \emph{Inf. Process. Manage.}, vol. 24, no. 5, pp. 513--523, 1988.
+\bibitem{gururangan} S. Gururangan, S. Swayamdipta, O. Levy, R. Schwartz, S. Bowman, and N. A. Smith, ``Annotation artifacts in natural language inference data,'' in \emph{Proc. NAACL-HLT}, 2018, pp. 107--112.
+\bibitem{schuster} T. Schuster, D. J. Shah, Y. J. S. Yeo, D. Filizzola, E. Santus, and R. Barzilay, ``Towards debiasing fact verification models,'' in \emph{Proc. EMNLP-IJCNLP}, 2019, pp. 3419--3425.
+\bibitem{sklearn} F. Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol. 12, pp. 2825--2830, 2011.
+\bibitem{efron} B. Efron and R. J. Tibshirani, \emph{An Introduction to the Bootstrap}. New York, NY, USA: Chapman \& Hall, 1993.
+\bibitem{dietterich} T. G. Dietterich, ``Approximate statistical tests for comparing supervised classification learning algorithms,'' \emph{Neural Comput.}, vol. 10, no. 7, pp. 1895--1923, 1998.
+\end{thebibliography}
+
+\end{document}
