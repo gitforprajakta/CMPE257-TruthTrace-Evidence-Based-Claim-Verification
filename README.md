@@ -1,79 +1,118 @@
 # TruthTrace
 
-Evidence-based claim verification on the [AVeriTeC](https://arxiv.org/abs/2305.13117) dataset (CMPE 257). Given a claim and human-written question-answer evidence, the system predicts one of four verdicts: Supported, Refuted, Not Enough Evidence, or Conflicting Evidence/Cherrypicking.
+Evidence-based claim verification on the [AVeriTeC](https://arxiv.org/abs/2305.13117) dataset (CMPE 257, San José State University). Given a claim and the human-written question-answer evidence for it, the system predicts one of four verdicts: Supported, Refuted, Not Enough Evidence, or Conflicting Evidence/Cherrypicking.
 
-**Research question.** Can a semantic model (Sentence-BERT + logistic regression) beat a traditional model (TF-IDF + logistic regression) for claim verification, given identical data, splits, tuning budget, and metrics?
+**Research question.** Can a semantic model (Sentence-BERT + logistic regression) beat a traditional model (TF-IDF + logistic regression) for claim verification, given identical data, splits, tuning budget and metrics?
+
+**Answer.** No. TF-IDF + LR reaches a macro-F1 of 0.469 and SBERT + LR reaches 0.360 on the official dev split, and the difference is statistically significant. See [Results](#results) and the final report.
 
 This is a **decision-support** prototype. It is not a source of truth and it does not detect real-world truth on its own.
 
+**Final report:** [`report/TruthTrace_Final_Report.pdf`](report/TruthTrace_Final_Report.pdf) (LaTeX source in `report/`).
+**Results website:** `docs/index.html` (also served through GitHub Pages, see below).
+
+## Quick start (reproduce everything)
+
+Requirements: Python 3.10 or newer, about 3 GB of free disk space (PyTorch is the largest dependency) and an internet connection for `pip install` and for the one-time download of the Sentence-BERT model. A GPU is not needed; the full pipeline runs on a laptop CPU in roughly 10–20 minutes.
+
+```bash
+# 1. Get the code
+git clone https://github.com/gitforprajakta/CMPE257-TruthTrace-Evidence-Based-Claim-Verification.git
+cd CMPE257-TruthTrace-Evidence-Based-Claim-Verification
+
+# 2. Create and activate a virtual environment
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+
+# 3. Install dependencies
+pip install -r requirements.txt
+
+# 4. Run the whole pipeline (data -> models -> statistics -> figures -> site -> tests)
+make reproduce
+```
+
+`make reproduce` runs these steps in order. If `make` is not installed (common on Windows), run the same Python commands one at a time from the repository root:
+
+| Step | `make` target | Equivalent command(s) | Main outputs |
+|---|---|---|---|
+| 1. Load and preprocess data | `make data` | `python -m src.data_loading`<br>`python -m src.preprocess` | `data/processed/train.parquet`, `test.parquet`, `preprocess_report.json` |
+| 2. Exploratory analysis | `make eda` | `python -m src.eda` | `results/figures/eda_*.png`, `results/tables/eda_summary.csv` |
+| 3. Majority baseline | `make majority` | `python -m src.train_majority` | `results/metrics/majority_full.json` |
+| 4. TF-IDF + LR (3 input modes) | `make tfidf` | `python -m src.train_tfidf --mode full`<br>`python -m src.train_tfidf --mode claim_only`<br>`python -m src.train_tfidf --mode evidence_only` | `results/metrics/tfidf_lr_*.json`, `results/models/tfidf_lr_*.joblib` |
+| 5. SBERT + LR (3 input modes) | `make sbert` | `python -m src.train_sbert --mode full`<br>`python -m src.train_sbert --mode claim_only`<br>`python -m src.train_sbert --mode evidence_only` | `results/metrics/sbert_lr_*.json`, `results/models/sbert_lr_*.joblib`, `data/embeddings/*.npy` |
+| 6. Comparison and significance tests | `make compare` | `python -m src.compare` | `results/tables/main_comparison.csv`, `per_class_f1.csv`, `ablation.csv`, `mcnemar.json`, `bootstrap_diff.json`, `verdict.md` |
+| 7. Comparison figures | `make figures` | `python -m src.figures` | `results/figures/comparison_*.png`, `cm_*.png`, `sbert_umap_claims.png` |
+| 8. Error analysis | `make errors` | `python -m src.error_analysis` | `results/error_analysis/` |
+| 9. Refresh README results block | `make readme` | `python -m src.readme_results` | the Results section below |
+| 10. Build the static site | `make site` | `python site/build_site.py` | `docs/` |
+| 11. Unit tests | `make test` | `pytest -q` | 18 tests should pass |
+
+Notes:
+
+- **Data is included.** The official AVeriTeC train (3,068 claims) and dev (500 claims) files are committed in `data/raw/`, so step 1 does not download anything. See [`data/README.md`](data/README.md).
+- **Sentence-BERT model.** The first run of step 5 downloads `sentence-transformers/all-MiniLM-L6-v2` (about 90 MB) from Hugging Face and caches it. Embeddings are then cached in `data/embeddings/`, so the second and third SBERT modes reuse them.
+- **Determinism.** The random seed is 42 everywhere. Training scripts skip work whose outputs already exist; add `--force` to recompute (for example `python -m src.train_tfidf --mode full --force`). Fitted models (`results/models/*.joblib`) are not committed, so steps 4 and 5 always retrain on a fresh clone.
+- **Expected numbers.** After a full run, `results/tables/main_comparison.csv` should match the table in [Results](#results). Preprocessing should report 2,996 train and 487 test claims with class counts Supported 809/111, Refuted 1727/305, Not Enough Evidence 268/33, Conflicting 192/38. The SBERT numbers may differ in the third or fourth decimal on other hardware, because transformer embeddings vary slightly between CPU, CUDA and Apple MPS.
+- **Running only Model 1.** Steps 1–4 need no PyTorch work and finish in about two minutes.
+
+## Live demo (Streamlit)
+
+The demo scores a claim and its evidence with both saved full-mode models and shows their probabilities side by side.
+
+```bash
+# The demo loads the trained models, so train them first (skip if you ran `make reproduce`)
+make data tfidf sbert
+# Windows without make: run steps 1, 4 and 5 from the table above
+
+# Start the app
+make demo                 # same as: streamlit run app/streamlit_app.py
+```
+
+Streamlit prints a local URL (normally http://localhost:8501). In the app:
+
+1. Pick a claim from the **Load an example** menu (claims from the AVeriTeC dev split, with their recorded label), or choose **Custom**.
+2. For a custom claim, type the claim and paste the evidence. Separate question-answer pairs with ` [SEP] `, for example `Q: Did X happen? A: No, ... [SEP] Q: Who said it? A: ...`. Free text also works.
+3. Click **Check claim**. Both models' predicted verdicts and class probabilities appear side by side.
+
+If a panel says "TF-IDF model not available" or "SBERT model not available", the matching `.joblib` file is missing from `results/models/`; run `make tfidf` or `make sbert` and restart the app.
+
 ## Dataset and license
 
-AVeriTeC contains claims from fact-checking organizations, with questions and answers written by annotators. The official test labels are not public, so this project trains on the official train split and evaluates on the official dev split.
+AVeriTeC contains real claims from fact-checking organizations, with questions and answers written by annotators. The official test labels are not public, so this project trains on the official train split and evaluates on the official dev split. The justification field is never used as input, because it states the verdict.
 
 AVeriTeC is released under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). Use it for non-commercial research and teaching only.
 
-## Setup
+## Method summary
 
-Python 3.10 or newer.
-
-```bash
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-```
-
-`make setup` runs the same install.
-
-## Reproduce
-
-From the repository root:
-
-```bash
-make data       # download AVeriTeC and preprocess it
-make eda        # figures and results/tables/eda_summary.csv
-make majority   # majority-class baseline
-make tfidf      # TF-IDF + logistic regression, three input modes
-make readme     # refresh the results block below
-make site       # static site in docs/
-make test       # unit tests for the finished stage
-```
-
-`make all` also calls the Stage 2 targets (`sbert`, `compare`, `figures`, `errors`). Those commands fail until Stage 2 adds the modules. That is expected during Stage 1.
-
-Every training script is idempotent. Pass `--force` to recompute an existing output. The random seed is 42.
-
-| Result | Command |
-|---|---|
-| Processed train/test and preprocess report | `python -m src.data_loading` then `python -m src.preprocess` |
-| EDA figures and `eda_summary.csv` | `python -m src.eda` |
-| Majority baseline metrics and predictions | `python -m src.train_majority` |
-| TF-IDF + LR for `full`, `claim_only`, `evidence_only` | `python -m src.train_tfidf --mode full` (and the other modes) |
-| Sentence-BERT + LR, comparison, error analysis, demo | Stage 2 (`make sbert compare figures errors demo`) |
-
-Raw JSON and parquet files stay in `data/` and are not committed. Fitted models (`*.joblib`) stay in `results/models/` and are not committed. Metrics, predictions, tables, figures, and the generated site are committed.
+- **Evidence text.** Each annotated question contributes up to three answers formatted as `Q: ... A: ...` (Boolean answers also get their explanation). Pairs are joined with ` [SEP] `.
+- **Model 1: TF-IDF + LR.** Separate TF-IDF vectorizers for claim and evidence (sublinear TF, `min_df=2`, up to 50,000 features each, n-gram range tuned over (1,1) and (1,2)), plus a `has_evidence` flag.
+- **Model 2: SBERT + LR.** Frozen `all-MiniLM-L6-v2` embeddings. Claim vector `u`, evidence vector `v` = mean of per-pair embeddings, features `[u, v, |u-v|, u*v, has_evidence]` (1,537 dimensions), standardized.
+- **Shared classifier.** Multinomial logistic regression with `class_weight="balanced"`, `C` tuned over {0.01, 0.1, 1, 10, 100} with stratified 5-fold CV on macro-F1 (same grid for both models).
+- **Evaluation.** Accuracy, macro precision/recall/F1, weighted F1, confusion matrices, 1,000-sample bootstrap CIs, paired bootstrap on the macro-F1 difference and McNemar's test.
+- **Ablation.** Each model is also trained on claim only and evidence only.
 
 ## Repository layout
 
 ```
-src/            shared config, data, EDA, TF-IDF (Stage 1) and SBERT/comparison (Stage 2)
-site/           Jinja templates and the static-site generator
-docs/           generated site (GitHub Pages)
-notebooks/      01-02 Stage 1, 03-04 Stage 2
-tests/          stage-specific unit tests
-results/        metrics, predictions, figures, tables, error analysis
-notes/          stage notes
-app/            Streamlit demo (Stage 2)
+src/            pipeline code: config, data loading, preprocessing, EDA, models, comparison, figures, error analysis
+app/            Streamlit demo (app/streamlit_app.py)
+data/raw/       AVeriTeC train.json and dev.json (committed); processed/ and embeddings/ are generated
+results/        metrics, predictions, tables, figures, error analysis (models/ is generated, not committed)
+notebooks/      01_eda, 02_tfidf, 03_sbert, 04_comparison (display saved results)
+tests/          unit tests (pytest)
+site/, docs/    static-site generator and the generated site
+report/         final report (PDF + LaTeX) and the script that draws its figures
+notes/          development notes from each stage
 ```
+
+To rebuild the report figures after rerunning the pipeline: `python report/make_report_figures.py`.
 
 ## Who does what
 
 | Stage | Author | Work |
 |---|---|---|
 | Stage 1 | Krati Jain | Repository foundation, data download, preprocessing, EDA, majority baseline, TF-IDF + logistic regression, tests, notebooks 01-02, Makefile, README, website generator |
-| Stage 2 | Prajakta Jivanrao Ketkar | Sentence-BERT + logistic regression, comparison and statistics, comparison figures, error analysis, Streamlit demo, tests, notebooks 03-04, final site refresh |
-
-Stage 2 reads Stage 1 outputs and adds new files. The site generator already leaves a visible pending box wherever a Stage 2 file is not on disk yet.
+| Stage 2 | Prajakta Jivanrao Ketkar | Sentence-BERT + logistic regression, comparison and statistics, comparison figures, error analysis, Streamlit demo, tests, notebooks 03-04, final site refresh, final report |
 
 ## Results
 
@@ -92,38 +131,36 @@ The majority baseline reaches a macro-F1 of 0.1926. TF-IDF + logistic regression
 ## Limitations
 
 - Some Not Enough Evidence annotations use stock phrases such as "no answer could be found". A model can latch onto that shortcut instead of weighing the claim.
-- The minority verdicts, especially Conflicting Evidence/Cherrypicking, have less support than Supported and Refuted.
+- The minority verdicts, especially Conflicting Evidence/Cherrypicking, have less support than Supported and Refuted (33 and 38 test claims).
 - Evidence is human-annotated question-answer text, not documents retrieved by the system. Results do not measure open-web retrieval.
 - Nothing here is a claim of real-world truth detection. The dev split is a research benchmark.
 
 ## Ethics
 
-Use the outputs as decision support: a second view over a claim and its evidence, with the benchmark label set and the model's confidence shown beside it. Do not treat a verdict as a fact, and do not use the dataset or models for commercial fact-checking. The non-commercial AVeriTeC license applies.
+Use the outputs as decision support: a second view over a claim and its evidence, with the model's confidence shown beside it. Do not treat a verdict as a fact, and do not use the dataset or models for commercial fact-checking. The non-commercial AVeriTeC license applies.
 
 ## Team
 
 - Krati Jain
 - Prajakta Jivanrao Ketkar
 
-Course: CMPE 257.
+Course: CMPE 257 Machine Learning, San José State University.
 
 ## GitHub Pages
 
 The static site is written to `docs/`.
 
-1. Push the `main` branch.
-2. On GitHub, open **Settings → Pages**.
-3. Under **Build and deployment**, choose **Deploy from a branch**.
-4. Select branch `main` and folder `/docs`.
-5. Save. The site is served from that folder. `docs/.nojekyll` is included so Pages does not rewrite the files.
+1. On GitHub, open **Settings → Pages**.
+2. Under **Build and deployment**, choose **Deploy from a branch**.
+3. Select branch `main` and folder `/docs`, then save.
 
-Opening `docs/index.html` locally also works. Asset links are relative.
+Opening `docs/index.html` locally also works, because asset links are relative.
 
 ## References
 
-- Schlichtkrull, Guo, Vlachos. *AVeriTeC: A Dataset for Real-world Claim Verification with Evidence from the Web.* arXiv:2305.13117.
-- Reimers and Gurevych. *Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks.* 2019.
-- Thorne, Vlachos, Christodoulopoulos, Mittal. *FEVER: a Large-scale Dataset for Fact Extraction and VERification.* 2018.
+- Schlichtkrull, Guo, Vlachos. *AVeriTeC: A Dataset for Real-world Claim Verification with Evidence from the Web.* NeurIPS Datasets and Benchmarks, 2023. arXiv:2305.13117.
+- Reimers and Gurevych. *Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks.* EMNLP 2019.
+- Thorne, Vlachos, Christodoulopoulos, Mittal. *FEVER: a Large-scale Dataset for Fact Extraction and VERification.* NAACL 2018.
 
 ## Related repositories
 
@@ -131,4 +168,3 @@ Opening `docs/index.html` locally also works. Asset links are relative.
 - https://huggingface.co/chenxwh/AVeriTeC
 - https://huggingface.co/datasets/pminervini/averitec
 - https://github.com/UKPLab/sentence-transformers
-- https://fever.ai/

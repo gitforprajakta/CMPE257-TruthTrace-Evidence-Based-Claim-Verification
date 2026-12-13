@@ -1,4 +1,4 @@
-.PHONY: setup data eda majority tfidf sbert compare figures errors readme site demo test all
+.PHONY: setup data eda majority tfidf sbert compare figures errors readme site demo test reproduce all
 
 setup:
 	pip install -r requirements.txt
@@ -43,4 +43,8 @@ demo:
 test:
 	pytest -q
 
-all: setup data eda majority tfidf sbert compare figures errors readme site test
+# Full pipeline on an already-installed environment
+reproduce: data eda majority tfidf sbert compare figures errors readme site test
+
+# Install dependencies, then run the full pipeline
+all: setup reproduce
